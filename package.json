@@ -1,0 +1,28 @@
+{
+  "name": "tomato-dispatch",
+  "version": "1.0.0",
+  "private": true,
+  "description": "Tomato order, dispatch, live tracking, payments and AI support backend",
+  "type": "module",
+  "engines": {
+    "node": ">=22.5.0"
+  },
+  "scripts": {
+    "build": "tsc -p tsconfig.json",
+    "start": "node dist/src/index.js",
+    "dev": "npm run build && node dist/src/index.js",
+    "test": "npm run build && node --test --test-concurrency=1 dist/tests/*.test.js",
+    "simulate": "npm run build && node dist/scripts/simulate.js"
+  },
+  "dependencies": {
+    "express": "^5.1.0",
+    "swagger-ui-express": "^5.0.1",
+    "zod": "^3.25.0"
+  },
+  "devDependencies": {
+    "@types/express": "^5.0.3",
+    "@types/node": "^24.0.0",
+    "@types/swagger-ui-express": "^4.1.8",
+    "typescript": "^5.9.0"
+  }
+}
