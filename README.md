@@ -2,10 +2,11 @@
 
 Backend for Tomato's on-demand food delivery marketplace: customer/restaurant/rider/admin auth, an order state machine, idempotent payment webhooks, queue-driven dispatch, high-frequency rider locations, live SSE tracking with ETA, and grounded AI support with ops delay classification.
 
-- **Live API:** https://checks-take-computation-sleeping.trycloudflare.com
-- **OpenAPI docs:** https://checks-take-computation-sleeping.trycloudflare.com/docs
-- **Health:** https://checks-take-computation-sleeping.trycloudflare.com/health
-- **OpenAPI JSON:** https://checks-take-computation-sleeping.trycloudflare.com/openapi.json
+- **GitHub repository:** https://github.com/Jaay07/tomato-dispatch
+- **Live API:** https://medicaid-plates-dec-sip.trycloudflare.com
+- **OpenAPI docs:** https://medicaid-plates-dec-sip.trycloudflare.com/docs
+- **Health:** https://medicaid-plates-dec-sip.trycloudflare.com/health
+- **OpenAPI JSON:** https://medicaid-plates-dec-sip.trycloudflare.com/openapi.json
 
 The live URL is a public HTTPS tunnel to the running process in this workspace. It is enabled with `EVAL_ENABLED=true` and `WEBHOOK_SECRET=whsec_aiopen_r2_test`. The demo admin login is `admin@tomato.dev` / `tomato-admin-2026` (change it outside a demo). Quick tunnels are not a permanent host; use the Docker section below for a durable deployment.
 
