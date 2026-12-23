@@ -1,0 +1,144 @@
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  test:
+    name: Clean-clone tests
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - name: Check out repository
+        uses: actions/checkout@v4
+
+      - name: Set up Node.js 24
+        uses: actions/setup-node@v4
+        with:
+          node-version: "24"
+          cache: npm
+
+      - name: Install dependencies
+        run: npm ci
+
+      - name: Build and run integration tests
+        run: npm test
+
+  docker:
+    name: Docker build and smoke test
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - name: Check out repository
+        uses: actions/checkout@v4
+
+      - name: Build image
+        run: docker build -t tomato-dispatch:ci .
+
+      - name: Start container with persistent volume
+        run: |
+          docker volume create tomato-ci-data
+          docker run -d --name tomato-ci \
+            -p 3000:3000 \
+            -v tomato-ci-data:/app/data \
+            -e NODE_ENV=production \
+            -e PORT=3000 \
+            -e HOST=0.0.0.0 \
+            -e DB_PATH=/app/data/tomato.db \
+            -e JWT_SECRET=ci-only-jwt-secret-not-for-production-0123456789 \
+            -e EVAL_ENABLED=true \
+            -e WEBHOOK_SECRET=whsec_aiopen_r2_test \
+            -e ADMIN_EMAIL=admin@tomato.dev \
+            -e ADMIN_PASSWORD=tomato-admin-2026 \
+            -e RATE_LIMIT_ENABLED=true \
+            tomato-dispatch:ci
+
+      - name: Wait for health
+        run: |
+          for i in $(seq 1 60); do
+            if curl -fsS http://127.0.0.1:3000/health >/tmp/health.json 2>/dev/null; then
+              cat /tmp/health.json
+              exit 0
+            fi
+            sleep 1
+          done
+          echo "Health check failed"
+          docker logs tomato-ci
+          exit 1
+
+      - name: Check health, docs and OpenAPI
+        run: |
+          node --input-type=module <<'NODE'
+          const base = 'http://127.0.0.1:3000';
+          const healthResponse = await fetch(`${base}/health`);
+          const health = await healthResponse.json();
+          if (!healthResponse.ok || health.status !== 'ok' || health.eval_enabled !== true) {
+            throw new Error(`unexpected health response: ${JSON.stringify(health)}`);
+          }
+          const docsResponse = await fetch(`${base}/docs`);
+          const docs = await docsResponse.text();
+          if (!docsResponse.ok || !docs.includes('Tomato Dispatch API')) {
+            throw new Error(`unexpected docs response: ${docsResponse.status}`);
+          }
+          const specResponse = await fetch(`${base}/openapi.json`);
+          const spec = await specResponse.json();
+          if (!specResponse.ok || spec.openapi !== '3.0.3') {
+            throw new Error(`unexpected OpenAPI response: ${specResponse.status} ${JSON.stringify(spec).slice(0, 200)}`);
+          }
+          console.log('Health, docs and OpenAPI smoke passed.');
+          NODE
+
+      - name: Run end-to-end simulator in container
+        run: |
+          docker exec tomato-ci node dist/scripts/simulate.js \
+            --base-url http://127.0.0.1:3000 \
+            --webhook-secret whsec_aiopen_r2_test \
+            --orders 20 --riders 10 --timeout-seconds 90
+
+      - name: Restart container and verify disk persistence
+        run: |
+          docker restart tomato-ci
+          for i in $(seq 1 60); do
+            if curl -fsS http://127.0.0.1:3000/health >/dev/null 2>&1; then
+              break
+            fi
+            sleep 1
+          done
+          curl -fsS http://127.0.0.1:3000/health >/dev/null
+          node --input-type=module <<'NODE'
+          const base = 'http://127.0.0.1:3000';
+          const loginResponse = await fetch(`${base}/api/auth/login`, {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({ email: 'admin@tomato.dev', password: 'tomato-admin-2026' }),
+          });
+          if (!loginResponse.ok) {
+            throw new Error(`admin login failed: ${loginResponse.status} ${await loginResponse.text()}`);
+          }
+          const { token } = await loginResponse.json();
+          const reportResponse = await fetch(`${base}/api/ops/delays?include_delivered=true`, {
+            headers: { Authorization: `Bearer ${token}` },
+          });
+          if (!reportResponse.ok) {
+            throw new Error(`ops report failed: ${reportResponse.status} ${await reportResponse.text()}`);
+          }
+          const report = await reportResponse.json();
+          if (!(report.analysed_orders >= 20)) {
+            throw new Error(`expected persisted orders after restart, got ${report.analysed_orders}`);
+          }
+          console.log(`Persistence smoke passed: ${report.analysed_orders} orders survived container restart.`);
+          NODE
+
+      - name: Show container logs on failure
+        if: failure()
+        run: docker logs tomato-ci || true

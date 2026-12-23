@@ -1,0 +1,39 @@
+# Render Blueprint: one always-on Docker web service with a persistent disk.
+# A persistent disk requires a paid instance plan (Starter is the smallest).
+# Deploy from https://render.com/deploy?repo=https://github.com/Jaay07/tomato-dispatch
+services:
+  - type: web
+    name: tomato-dispatch
+    runtime: docker
+    plan: starter
+    region: oregon
+    branch: main
+    autoDeploy: true
+    dockerfilePath: ./Dockerfile
+    dockerContext: .
+    healthCheckPath: /health
+    envVars:
+      - key: NODE_ENV
+        value: production
+      - key: PORT
+        value: "10000"
+      - key: HOST
+        value: 0.0.0.0
+      - key: DB_PATH
+        value: /app/data/tomato.db
+      - key: JWT_SECRET
+        generateValue: true
+      - key: EVAL_ENABLED
+        value: "true"
+      - key: WEBHOOK_SECRET
+        value: whsec_aiopen_r2_test
+      - key: ADMIN_EMAIL
+        value: admin@tomato.dev
+      - key: ADMIN_PASSWORD
+        value: tomato-admin-2026
+      - key: RATE_LIMIT_ENABLED
+        value: "true"
+    disk:
+      name: tomato-data
+      mountPath: /app/data
+      sizeGB: 1

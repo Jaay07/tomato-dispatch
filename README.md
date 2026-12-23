@@ -8,7 +8,7 @@ Backend for Tomato's on-demand food delivery marketplace: customer/restaurant/ri
 - **Health:** https://least-lighter-publicly-locking.trycloudflare.com/health
 - **OpenAPI JSON:** https://least-lighter-publicly-locking.trycloudflare.com/openapi.json
 
-The live URL is a public HTTPS tunnel to the running process in this workspace. It is enabled with `EVAL_ENABLED=true` and `WEBHOOK_SECRET=whsec_aiopen_r2_test`. The demo admin login is `admin@tomato.dev` / `tomato-admin-2026` (change it outside a demo). Quick tunnels are not a permanent host; use the Docker section below for a durable deployment.
+The live URL is a public HTTPS tunnel to the running process in this workspace. It is enabled with `EVAL_ENABLED=true` and `WEBHOOK_SECRET=whsec_aiopen_r2_test`. The demo admin login is `admin@tomato.dev` / `tomato-admin-2026` (change it outside a demo). Quick tunnels are not a permanent host; use the Render Blueprint below for a durable deployment with a fixed HTTPS URL and persistent disk.
 
 ## Quick start
 
@@ -312,6 +312,19 @@ The live deployment runs with `WEBHOOK_SECRET=whsec_aiopen_r2_test`, so events s
 
 ## Deployment
 
+### Render (durable host with persistent disk)
+
+[![Deploy to Render](https://render.com/images/deploy-to-render-button.svg)](https://render.com/deploy?repo=https://github.com/Jaay07/tomato-dispatch)
+
+`render.yaml` defines one always-on Docker web service (`tomato-dispatch`) with a fixed HTTPS `*.onrender.com` URL and a 1 GB persistent disk mounted at `/app/data`. A persistent disk requires a paid instance type: the Starter plan costs $7/month, plus $0.25/month for 1 GB at current Render pricing.
+
+The Blueprint sets `NODE_ENV=production`, `PORT=10000`, `HOST=0.0.0.0`, `DB_PATH=/app/data/tomato.db`, `EVAL_ENABLED=true`, `WEBHOOK_SECRET=whsec_aiopen_r2_test`, the demo admin login, and a generated random `JWT_SECRET`. Render forwards HTTPS traffic to `0.0.0.0:$PORT`. The container starts as root only long enough for `docker-entrypoint.sh` to fix ownership of `/app/data`, then drops to the non-root `node` user with `gosu`.
+
+1. Sign in to Render with GitHub. Public repositories do not need the Render GitHub App installed.
+2. Open the Deploy to Render link above and confirm the Starter plan and the 1 GB disk.
+3. Click **Apply** and wait for `/health` to pass. The fixed HTTPS service URL appears in the Render dashboard.
+4. Keep one instance. A disk pins the service to a single instance and disables zero-downtime deploys.
+
 ### Docker
 
 ```bash
@@ -326,7 +339,7 @@ docker run -d --name tomato -p 3000:3000 \
   tomato-dispatch
 ```
 
-The image runs as non-root `node`, exposes port 3000, stores SQLite in `/app/data` (volume), and has a `/health` healthcheck. For Render/Railway/Fly.io, deploy this Dockerfile with a persistent disk mounted at `/app/data` and the same environment variables. Keep one replica: SQLite is the durable store; add Redis/pub-sub before scaling the location store, SSE hub and rate limiter horizontally.
+The image stores SQLite in `/app/data` (volume). `docker-entrypoint.sh` fixes ownership of the mounted data directory and runs the API as non-root `node`. The healthcheck uses `$PORT` (default 3000), so the same image works on Render with `PORT=10000`. Keep one replica: SQLite is the durable store; add Redis/pub-sub before scaling the location store, SSE hub and rate limiter horizontally.
 
 ### Environment variables
 
@@ -372,6 +385,11 @@ The image runs as non-root `node`, exposes port 3000, stores SQLite in `/app/dat
 Order JSON always includes `id`, `status`, `total` (plus `total_cents`, `payment_status`, restaurant/pickup/dropoff, items, rider with live location, ETA fields, timestamps, batch fields, `surge_multiplier`, `cancel_reason`).
 
 ## Tests
+
+`.github/workflows/ci.yml` runs on pushes to `main`, pull requests, and manual dispatch:
+
+- **Clean-clone tests:** checkout on Ubuntu, Node 24, `npm ci`, and `npm test`.
+- **Docker build and smoke test:** build the image, start it with a named volume at `/app/data`, check `/health`, `/docs` and `/openapi.json`, run the end-to-end simulator inside the container, restart the container, and verify through `/api/ops/delays?include_delivered=true` that the orders survived the restart on the disk.
 
 `npm test` builds TypeScript and runs Node's built-in test runner: 9 tests, all passing:
 
