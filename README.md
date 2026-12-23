@@ -3,12 +3,12 @@
 Backend for Tomato's on-demand food delivery marketplace: customer/restaurant/rider/admin auth, an order state machine, idempotent payment webhooks, queue-driven dispatch, high-frequency rider locations, live SSE tracking with ETA, and grounded AI support with ops delay classification.
 
 - **GitHub repository:** https://github.com/Jaay07/tomato-dispatch
-- **Live API:** https://least-lighter-publicly-locking.trycloudflare.com
-- **OpenAPI docs:** https://least-lighter-publicly-locking.trycloudflare.com/docs
-- **Health:** https://least-lighter-publicly-locking.trycloudflare.com/health
-- **OpenAPI JSON:** https://least-lighter-publicly-locking.trycloudflare.com/openapi.json
+- **Live API:** https://tomato-api-production-905dc385.up.railway.app
+- **OpenAPI docs:** https://tomato-api-production-905dc385.up.railway.app/docs
+- **Health:** https://tomato-api-production-905dc385.up.railway.app/health
+- **OpenAPI JSON:** https://tomato-api-production-905dc385.up.railway.app/openapi.json
 
-The live URL is a public HTTPS tunnel to the running process in this workspace. It is enabled with `EVAL_ENABLED=true` and `WEBHOOK_SECRET=whsec_aiopen_r2_test`. The demo admin login is `admin@tomato.dev` / `tomato-admin-2026` (change it outside a demo). Quick tunnels are not a permanent host; use the Render Blueprint below for a durable deployment with a fixed HTTPS URL and persistent disk.
+The live API runs on Railway Free with a fixed HTTPS URL and a persistent volume at `/app/data`. It is enabled with `EVAL_ENABLED=true` and `WEBHOOK_SECRET=whsec_aiopen_r2_test`. The demo admin login is `admin@tomato.dev` / `tomato-admin-2026` (change it outside a demo). Railway Free can sleep after a period without traffic; the first request after sleep may be slow.
 
 ## Quick start
 
@@ -204,7 +204,7 @@ The integration test fires 24 parallel accepts for one offer: exactly one return
 
 ### How location writes scale
 
-At the target of 100 riders pinging every 5 s, the write rate is 20 pings/s; each ping is two indexed writes in WAL mode. The live 300-order run with 100 moving riders completed in 8.6 s with 200 pings and 0 ping failures. For much larger cities, the same `SqliteLocationStore` interface can be replaced by Redis GEO (`GEOADD`/`GEOSEARCH`) or PostGIS: the worker and API only use `ping`, `getLocation`, `findOnlineRidersWithin` and `sweepOffline`. The indexed geohash is already stored for prefix-bucket sharding. If Redis is added, keep SQLite as the source of truth for orders/offers and use Redis only as the hot ephemeral location index; if multiple API instances are used, add pub/sub for the SSE hub and a shared rate-limit store (the current SSE hub and rate limiter are per-process, which matches the one-deployable design).
+At the target of 100 riders pinging every 5 s, the write rate is 20 pings/s; each ping is two indexed writes in WAL mode. The live 300-order run with 100 moving riders completed in 8.6 s through the earlier local tunnel with 200 pings and 0 ping failures. For much larger cities, the same `SqliteLocationStore` interface can be replaced by Redis GEO (`GEOADD`/`GEOSEARCH`) or PostGIS: the worker and API only use `ping`, `getLocation`, `findOnlineRidersWithin` and `sweepOffline`. The indexed geohash is already stored for prefix-bucket sharding. If Redis is added, keep SQLite as the source of truth for orders/offers and use Redis only as the hot ephemeral location index; if multiple API instances are used, add pub/sub for the SSE hub and a shared rate-limit store (the current SSE hub and rate limiter are per-process, which matches the one-deployable design).
 
 ## Live tracking (SSE)
 
@@ -312,11 +312,19 @@ The live deployment runs with `WEBHOOK_SECRET=whsec_aiopen_r2_test`, so events s
 
 ## Deployment
 
-### Render (durable host with persistent disk)
+### Railway (free host with persistent volume)
+
+The live deployment is a Railway project (`tomato-dispatch`) with one service (`tomato-api`) built from the root `Dockerfile` on branch `main`, one replica, and a volume mounted at `/app/data`. The service uses `/health` as its health check, the public domain `tomato-api-production-905dc385.up.railway.app`, and the environment variables listed below.
+
+Railway configuration is not stored in the repository; it lives in the Railway dashboard/service settings. Set `PORT=3000` and `HOST=::` explicitly: Railway injects its own `PORT` and routes edge traffic over IPv6, so the public domain target port is 3000 and the app must bind both IPv4 and IPv6. The Docker entrypoint fixes ownership of the mounted volume and runs the API as non-root `node`. Keep one replica because SQLite is a local file.
+
+Free plan notes: no card is needed, the plan includes a small monthly usage credit, one volume, and sleep when idle. The first request after sleep may be slow or return 502 while the service wakes.
+
+### Render (paid alternative with persistent disk)
 
 [![Deploy to Render](https://render.com/images/deploy-to-render-button.svg)](https://render.com/deploy?repo=https://github.com/Jaay07/tomato-dispatch)
 
-`render.yaml` defines one always-on Docker web service (`tomato-dispatch`) with a fixed HTTPS `*.onrender.com` URL and a 1 GB persistent disk mounted at `/app/data`. A persistent disk requires a paid instance type: the Starter plan costs $7/month, plus $0.25/month for 1 GB at current Render pricing.
+`render.yaml` defines one always-on Docker web service (`tomato-dispatch`) with a fixed HTTPS `*.onrender.com` URL and a 1 GB persistent disk mounted at `/app/data`. A persistent disk requires a paid instance type: the Starter plan costs $7/month, plus $0.25/month for 1 GB at current Render pricing. Render Free cannot attach a disk.
 
 The Blueprint sets `NODE_ENV=production`, `PORT=10000`, `HOST=0.0.0.0`, `DB_PATH=/app/data/tomato.db`, `EVAL_ENABLED=true`, `WEBHOOK_SECRET=whsec_aiopen_r2_test`, the demo admin login, and a generated random `JWT_SECRET`. Render forwards HTTPS traffic to `0.0.0.0:$PORT`. The container starts as root only long enough for `docker-entrypoint.sh` to fix ownership of `/app/data`, then drops to the non-root `node` user with `gosu`.
 
@@ -339,7 +347,7 @@ docker run -d --name tomato -p 3000:3000 \
   tomato-dispatch
 ```
 
-The image stores SQLite in `/app/data` (volume). `docker-entrypoint.sh` fixes ownership of the mounted data directory and runs the API as non-root `node`. The healthcheck uses `$PORT` (default 3000), so the same image works on Render with `PORT=10000`. Keep one replica: SQLite is the durable store; add Redis/pub-sub before scaling the location store, SSE hub and rate limiter horizontally.
+The image stores SQLite in `/app/data` (volume). `docker-entrypoint.sh` fixes ownership of the mounted data directory and runs the API as non-root `node`. The healthcheck uses `$PORT` (default 3000), so the same image works on Railway and Render with their injected `PORT`. Keep one replica: SQLite is the durable store; add Redis/pub-sub before scaling the location store, SSE hub and rate limiter horizontally.
 
 ### Environment variables
 
@@ -408,4 +416,4 @@ Order JSON always includes `id`, `status`, `total` (plus `total_cents`, `payment
 - SSE hub, rate limiter, worker wakeups and in-process queue polling are single-process by design; SQLite transactions and indexes keep state safe, but multi-replica deployments need Redis/pub-sub.
 - The payment provider is a mock; refunds set `refund_pending` and are not sent to a provider.
 - No LLM API key is used. Support is a deterministic tool-calling composer; an LLM can be layered on top later using the same tools.
-- The live demo URL is a Cloudflare quick tunnel and has no uptime guarantee.
+- Railway Free sleeps when idle; the database persists on the volume, but the first request after sleep may be slow. SQLite allows one replica only.
